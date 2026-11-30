@@ -40,6 +40,17 @@ In the Claude desktop app, `.claude/launch.json` has `backend`, `backend-mock` a
 - Calls are refused once the cap is reached: `JEV_BUDGET_USD`, default $1.00.
 - Loading the sample makes 16 calls (15 columns plus one table-level check).
 
+## Telemetry
+
+`/telemetry` in the app shows how the decision layer behaves in use: Jev calls, cost, p50/p95
+latency, the confidence distribution of type decisions, how many unit questions were unsure,
+how often you overruled Jev, and per-route API latency.
+
+Events are appended to `app/backend/storage/events.jsonl` and never leave the machine. They hold
+decisions, confidences, timings and costs, never data values, column names or file contents (a
+test enforces this). `python -m jevdash.telemetry backfill` logs decisions for datasets analyzed
+before telemetry existed, without new Jev calls.
+
 ## API
 
 | Method | Path | Does |
@@ -50,6 +61,7 @@ In the Claude desktop app, `.claude/launch.json` has `backend`, `backend-mock` a
 | GET | `/api/datasets/{id}?refresh=true` | dashboard; refresh re-reads a sheet |
 | POST | `/api/datasets/{id}/confirm` | `{column, cents}` answers an unsure units question |
 | DELETE | `/api/datasets/{id}` | remove |
+| GET | `/api/telemetry` | telemetry summary |
 | GET | `/api/datasets`, `/api/budget`, `/api/health` | list, spend, mode |
 
 ## Not yet

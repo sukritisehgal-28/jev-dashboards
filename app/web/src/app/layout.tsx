@@ -20,7 +20,12 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             <Link href="/" className="font-semibold">
               Jev Dashboards
             </Link>
-            <span className="text-xs text-muted">Jev decides · code computes</span>
+            <nav className="flex items-center gap-4 text-sm">
+              <Link href="/telemetry" className="text-muted hover:text-foreground">
+                Telemetry
+              </Link>
+              <span className="hidden text-xs text-muted sm:inline">Jev decides · code computes</span>
+            </nav>
           </div>
         </header>
         <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>

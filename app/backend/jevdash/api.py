@@ -15,13 +15,14 @@ from pathlib import Path
 
 import pandas as pd
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from . import sources
 from .jev import BudgetExceeded, JevClient, Ledger
-from .spec import build_spec
+from .spec import build_spec, cents_decision
 from .store import Store, now
+from .telemetry import Telemetry
 
 BACKEND = Path(__file__).resolve().parents[1]
 REPO = BACKEND.parents[1]
@@ -48,6 +49,23 @@ def jev() -> JevClient:
     return JevClient(ledger())
 
 
+@lru_cache
+def telemetry() -> Telemetry:
+    return Telemetry(store().root / "events.jsonl")
+
+
+@app.middleware("http")
+async def time_requests(request: Request, call_next):
+    """Log route template (never the concrete path or query), status and duration of every API call."""
+    start = time.perf_counter()
+    response = await call_next(request)
+    route = request.scope.get("route")
+    if request.url.path.startswith("/api") and route is not None and route.path != "/api/telemetry":
+        telemetry().emit("request", route=route.path, method=request.method, status=response.status_code,
+                         duration_ms=round((time.perf_counter() - start) * 1000, 2))
+    return response
+
+
 # ---------- core ----------
 
 def analyze(meta: dict, df: pd.DataFrame) -> None:
@@ -63,20 +81,29 @@ def analyze(meta: dict, df: pd.DataFrame) -> None:
     with ThreadPoolExecutor(max_workers=4) as pool:
         answers = list(pool.map(lambda c: client.ask_column(c, df[c].tolist()), new))
     decisions.update(dict(zip(new, answers)))
+    for answer in answers:
+        telemetry().jev_column_call(meta["id"], answer)
     money = [c for c in df.columns if decisions[c]["type"] == "money" and "cents_table" not in decisions[c]]
     rows = df.head(5).to_dict(orient="records")
-    for c, p in client.ask_units(list(df.columns), rows, money).items():
+    probs, call = client.ask_units(list(df.columns), rows, money)
+    for c, p in probs.items():
         decisions[c]["cents_table"] = p
+    if probs:
+        telemetry().emit("jev_call", dataset_id=meta["id"], kind="units", cents=list(probs.values()), **call)
     meta.setdefault("runs", []).append({"at": now(), "columns": len(new), "wall_ms": (time.perf_counter() - t0) * 1000})
 
 
-def dashboard(meta: dict, df: pd.DataFrame) -> dict:
+def dashboard(meta: dict, df: pd.DataFrame, refresh: bool = False) -> dict:
     decisions = meta["decisions"]
     cols = list(df.columns)
+    t0 = time.perf_counter()
+    spec = build_spec(df, {c: decisions[c] for c in cols}, meta["overrides"])
+    telemetry().emit("spec_built", dataset_id=meta["id"], rows=len(df), columns=len(cols), refresh=refresh,
+                     duration_ms=round((time.perf_counter() - t0) * 1000, 2))
     return {
         "dataset": {"id": meta["id"], "name": meta["name"], "source": meta["source"], "rows": len(df),
                     "columns": len(cols), "updated_at": meta["updated_at"]},
-        "spec": build_spec(df, {c: decisions[c] for c in cols}, meta["overrides"]),
+        "spec": spec,
         "decisions": [{"column": c, **decisions[c]} for c in cols],
         "jev": {"calls": len(cols) + (1 if any(decisions[c]["type"] == "money" for c in cols) else 0),
                 "cost_usd": sum(decisions[c]["cost_usd"] for c in cols),
@@ -88,6 +115,7 @@ def dashboard(meta: dict, df: pd.DataFrame) -> dict:
 
 def create_and_analyze(name: str, source: dict, df: pd.DataFrame) -> dict:
     meta = store().create(name, source, df)
+    telemetry().emit("dataset_created", dataset_id=meta["id"], source=source["kind"], rows=len(df), columns=len(df.columns))
     try:
         analyze(meta, df)
     finally:
@@ -164,14 +192,25 @@ def get_dashboard(dataset_id: str, refresh: bool = False) -> dict:
             analyze(meta, df)
             meta["updated_at"] = now()
             store().save(meta, df)
-        return dashboard(meta, df)
+        return dashboard(meta, df, refresh=refresh)
     return guarded(run)
+
+
+@app.get("/api/telemetry")
+def telemetry_summary() -> dict:
+    return telemetry().summary()
 
 
 @app.post("/api/datasets/{dataset_id}/confirm")
 def confirm(dataset_id: str, body: ConfirmIn) -> dict:
     def run() -> dict:
         meta = store().meta(dataset_id)
+        if body.column not in meta["decisions"]:
+            raise HTTPException(400, f"Unknown column: {body.column}")
+        jev_view = cents_decision(body.column, meta["decisions"][body.column], {})
+        p = jev_view["p_table"] if jev_view["p_table"] is not None else jev_view["p_column"]
+        telemetry().emit("override", dataset_id=dataset_id, p=p, jev_divide=jev_view["divide"],
+                         user_divide=body.cents, agreed=jev_view["divide"] == body.cents)
         meta["overrides"][body.column] = body.cents
         store().save(meta)
         return dashboard(meta, store().data(dataset_id))

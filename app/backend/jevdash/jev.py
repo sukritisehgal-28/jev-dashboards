@@ -140,11 +140,13 @@ class JevClient:
             "latency_ms": ms, "input_tokens": tokens, "cost_usd": cost,
         }
 
-    def ask_units(self, columns: list[str], rows: list[dict], money_cols: list[str]) -> dict:
+    def ask_units(self, columns: list[str], rows: list[dict], money_cols: list[str]) -> tuple[dict, dict]:
+        """Returns ({column: p(cents)}, call metadata for telemetry)."""
         if not money_cols:
-            return {}
+            return {}, {}
         if self.mock:
-            return {c: 0.5 for c in money_cols}
+            return {c: 0.5 for c in money_cols}, {"source": "mock (rules tier)", "latency_ms": 0.0,
+                                                  "input_tokens": 0, "cost_usd": 0.0}
         body = {"model": MODEL, "state": {"columns": columns, "sample_rows": rows[:5]},
                 "questions": {f"cents::{c}": {
                     "type": "noul",
@@ -152,10 +154,12 @@ class JevClient:
                                     f"currency unit, such as cents, so it must be divided by 100 to get the normal amount?",
                     "criteria": {"true": "Smallest unit, e.g. 2900 means 29.00.",
                                  "false": "Already in normal units, e.g. 2900 means 2,900.00."}} for c in money_cols}}
-        data, _ = self._post(body)
+        data, ms = self._post(body)
         tokens = int(data.get("usage", {}).get("input_tokens", 0))
-        self.ledger.add(tokens * INPUT_PER_MTOK / 1e6, 1)
-        return {c: data["answers"][f"cents::{c}"]["noul"] for c in money_cols}
+        cost = tokens * INPUT_PER_MTOK / 1e6
+        self.ledger.add(cost, 1)
+        probs = {c: data["answers"][f"cents::{c}"]["noul"] for c in money_cols}
+        return probs, {"source": MODEL, "latency_ms": ms, "input_tokens": tokens, "cost_usd": cost}
 
     # ---- free stand-in for development and tests ----
 

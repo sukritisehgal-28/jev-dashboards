@@ -14,3 +14,4 @@ app/backend/storage-mock/
 # Internal research notes (kept local)
 research_notes/
 reports/
+.DS_Store

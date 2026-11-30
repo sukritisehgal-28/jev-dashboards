@@ -8,7 +8,7 @@ A decision model decides what every column means. Code does the maths.
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-32%20passing-15803d)
+![Tests](https://img.shields.io/badge/tests-33%20passing-15803d)
 
 <img src="docs/images/dashboard.png" alt="Dashboard built automatically from a Stripe-style payments export" width="900">
 
@@ -137,6 +137,7 @@ dataset, so a live Google Sheet refreshing every 30 seconds costs nothing extra.
 - [x] Column typing, units and filter decisions with Jev; confidence-gated user confirmation
 - [x] Upload, Google Sheets (live) and sample sources
 - [x] Evaluation harness with calibration, risk-coverage and robustness tests
+- [x] Local, privacy-safe telemetry: Jev latency, cost, confidence and user overrides
 - [ ] "Ask twice" rule for misleading headers (ask with and without the header, flag disagreement)
 - [ ] Claude agent to answer questions about the dashboard, using numbers computed in code
 - [ ] Neon Postgres connector

@@ -18,7 +18,7 @@ def client(tmp_path, monkeypatch):
 
     from jevdash import api
 
-    for f in (api.store, api.ledger, api.jev):
+    for f in (api.store, api.ledger, api.jev, api.telemetry):
         f.cache_clear()
     return TestClient(api.app)
 
@@ -114,3 +114,26 @@ def test_api_rejects_bad_input(client):
     assert client.post("/api/datasets/upload", files={"file": ("x.json", b"not json", "application/json")}).status_code == 400
     assert client.post("/api/datasets/sheets", json={"url": "https://example.com/x"}).status_code == 400
     assert client.get("/api/datasets/../etc").status_code == 404
+
+
+def test_telemetry_records_decisions_not_data(client, tmp_path):
+    ds = client.post("/api/datasets/sample").json()["dataset"]["id"]
+    client.get(f"/api/datasets/{ds}")
+    client.post(f"/api/datasets/{ds}/confirm", json={"column": "amount", "cents": True})
+    assert client.post(f"/api/datasets/{ds}/confirm", json={"column": "nope", "cents": True}).status_code == 400
+
+    s = client.get("/api/telemetry").json()
+    assert s["jev"]["calls"] == 16 and s["jev"]["mock_calls"] == 16 and s["jev"]["cost_usd"] == 0
+    assert s["decisions"]["columns"] == 15
+    assert sum(b["count"] for b in s["decisions"]["type_confidence"]) == 15
+    assert s["datasets"] == {"sample": 1}
+    assert s["overrides"]["count"] == 1
+    assert s["spec"]["builds"] >= 2
+    routes = {r["route"] for r in s["requests"]["routes"]}
+    assert "GET /api/datasets/{dataset_id}" in routes  # route template, never the concrete id
+    assert s["requests"]["errors"] >= 1
+
+    # Privacy: the event log never contains data values or column names.
+    log = (tmp_path / "events.jsonl").read_text()
+    for leaked in ("ch_3", "cus_", "@", "receipt_email", "acquisition_channel", ds + "/"):
+        assert leaked not in log, leaked
